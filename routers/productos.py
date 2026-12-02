@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
+import sqlite3
 import seguridad
+from database import transaccion
 
 router = APIRouter(prefix="/productos", tags=["Productos"])
 
@@ -10,63 +12,63 @@ class ProductoEntrada(BaseModel):
     precio: float
     stock: int
 
-
-productos = [
-    {"id": 1, "nombre": "Camiseta", "precio": 35000, "stock": 20},
-    {"id": 2, "nombre": "Gorra", "precio": 25000, "stock": 15},
-]
+    categoria_id: int | None = None
 
 
-def buscar_producto(producto_id: int):
-    for p in productos:
-        if p["id"] == producto_id:
-            return p
-    return None
-
-
-# LISTAR: publico
 @router.get("")
 def listar_productos():
-    return productos
+    with transaccion() as conexion:
+        return [dict(fila) for fila in conexion.execute("SELECT * FROM productos ORDER BY id")]
 
 
-# OBTENER UNO: publico
+def buscar_producto(conexion, producto_id):
+    fila = conexion.execute("SELECT * FROM productos WHERE id = ?", (producto_id,)).fetchone()
+    if fila is None:
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+    return dict(fila)
+
+
 @router.get("/{producto_id}")
 def obtener_producto(producto_id: int):
-    producto = buscar_producto(producto_id)
-    if producto is None:
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
-    return producto
+    with transaccion() as conexion:
+        return buscar_producto(conexion, producto_id)
 
 
-# CREAR: requiere estar autenticado
 @router.post("", status_code=201)
 def crear_producto(datos: ProductoEntrada,
-                   usuario: dict = Depends(seguridad.obtener_usuario_actual)):
-    nuevo_id = max([p["id"] for p in productos], default=0) + 1
-    nuevo = {"id": nuevo_id, **datos.model_dump()}
-    productos.append(nuevo)
-    return {"mensaje": "Producto creado", "producto": nuevo,
-            "creado_por": usuario["username"]}
+                       usuario: dict = Depends(seguridad.obtener_usuario_actual)):
+    try:
+        with transaccion() as conexion:
+            cursor = conexion.execute(
+                "INSERT INTO productos (nombre, precio, stock, categoria_id) VALUES (?, ?, ?, ?)",
+                (datos.nombre, datos.precio, datos.stock, datos.categoria_id),
+            )
+            nuevo = buscar_producto(conexion, cursor.lastrowid)
+    except sqlite3.IntegrityError as error:
+        raise HTTPException(status_code=400, detail="La categoría indicada no existe") from error
+    return {"producto": nuevo, "creado_por": usuario["username"]}
 
 
-# ACTUALIZAR: requiere estar autenticado
 @router.put("/{producto_id}")
 def actualizar_producto(producto_id: int, datos: ProductoEntrada,
-                        usuario: dict = Depends(seguridad.obtener_usuario_actual)):
-    producto = buscar_producto(producto_id)
-    if producto is None:
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
-    producto.update(datos.model_dump())
-    return {"mensaje": "Producto actualizado", "producto": producto}
+                            usuario: dict = Depends(seguridad.obtener_usuario_actual)):
+    try:
+        with transaccion() as conexion:
+            cursor = conexion.execute(
+                "UPDATE productos SET nombre = ?, precio = ?, stock = ?, categoria_id = ? WHERE id = ?",
+                (datos.nombre, datos.precio, datos.stock, datos.categoria_id, producto_id),
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Producto no encontrado")
+            return {"producto": buscar_producto(conexion, producto_id)}
+    except sqlite3.IntegrityError as error:
+        raise HTTPException(status_code=400, detail="La categoría indicada no existe") from error
 
 
-# BORRAR: requiere rol admin
 @router.delete("/{producto_id}")
-def eliminar_producto(producto_id: int,
-                      admin: dict = Depends(seguridad.requerir_admin)):
-    producto = buscar_producto(producto_id)
-    if producto is None:
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
-    productos.remove(producto)
+def eliminar_producto(producto_id: int, admin: dict = Depends(seguridad.requerir_admin)):
+    with transaccion() as conexion:
+        cursor = conexion.execute("DELETE FROM productos WHERE id = ?", (producto_id,))
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Producto no encontrado")
     return {"mensaje": "Producto eliminado"}
