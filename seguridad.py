@@ -1,11 +1,14 @@
 from datetime import datetime, timedelta, timezone
+import os
+import secrets
 import bcrypt
+from database import transaccion
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 
 # Configuracion (en un proyecto real, la clave va en una variable de entorno)
-SECRET_KEY = "clave-super-secreta-de-mas-de-32-caracteres-cambieme"
+SECRET_KEY = os.getenv("TIENDA_JWT_SECRET") or secrets.token_hex(32)
 ALGORITMO = "HS256"
 MINUTOS_EXPIRACION = 30
 
@@ -17,22 +20,25 @@ def hashear_password(password: str) -> str:
 
 
 def verificar_password(plano: str, hasheado: str) -> bool:
-    return bcrypt.checkpw(plano.encode(), hasheado.encode())
+    return len(plano.encode()) <= 72 and bcrypt.checkpw(plano.encode(), hasheado.encode())
 
 
-usuarios = [
-    {"username": "admin", "nombre": "Administrador",
-     "password": hashear_password("admin123"), "rol": "admin"},
-    {"username": "ana", "nombre": "Ana Cliente",
-     "password": hashear_password("ana123"), "rol": "cliente"},
-]
+def sembrar_usuarios():
+    with transaccion() as conexion:
+        for username, nombre, password, rol in (
+            ("admin@tienda.com", "Administrador", "admin123", "admin"),
+            ("ana", "Ana Cliente", "ana123", "cliente"),
+        ):
+            if conexion.execute("SELECT 1 FROM usuarios WHERE username = ?", (username,)).fetchone() is None:
+                conexion.execute(
+                    "INSERT OR IGNORE INTO usuarios (username, nombre, password, rol) VALUES (?, ?, ?, ?)",
+                    (username, nombre, hashear_password(password), rol),
+                )
 
 
 def buscar_usuario(username: str):
-    for usuario in usuarios:
-        if usuario["username"] == username:
-            return usuario
-    return None
+    with transaccion() as conexion:
+        return conexion.execute("SELECT * FROM usuarios WHERE username = ?", (username,)).fetchone()
 
 
 # Crear un token que guarda el usuario y su fecha de expiracion

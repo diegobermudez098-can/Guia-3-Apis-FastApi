@@ -1,47 +1,21 @@
-# Guía 3 - APIs con FastAPI: Seguridad
+# Guía 5 · Tienda FastAPI con SQLite
 
-API de una tienda (productos y categorías) a la que se le agregó seguridad: hashing de contraseñas con bcrypt, login con OAuth2 + JWT, protección de endpoints con `Depends` y autorización por roles (admin y cliente). Los datos siguen en memoria.
+Migración del proyecto de la Guía 3. Requiere Python 3.10 o superior.
 
-## Instalación y ejecución
-
-```bash
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn main:app --reload
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn main:app
 ```
 
-Luego abrir http://127.0.0.1:8000/docs
+Abre [Swagger UI](http://127.0.0.1:8000/docs). Al iniciar se crea `tienda.db` con las tablas productos, categorías y usuarios. En **Authorize**, usa `admin@tienda.com` / `admin123` o `ana` / `ana123`. Son cuentas del entorno de práctica. Si reinicias el servidor, vuelve a iniciar sesión. Para conservar la validez del token entre reinicios, define `TIENDA_JWT_SECRET` en el entorno.
 
-## Usuarios de prueba
+## Prueba en Swagger
 
-| Usuario | Contraseña | Rol |
-|---|---|---|
-| admin | admin123 | admin |
-| ana | ana123 | cliente |
+1. Haz una consulta GET sin iniciar sesión. Intenta un POST para comprobar el 401.
+2. Autorízate como cliente. Crea una categoría y usa su ID al crear un producto, por ejemplo `{"nombre":"Libreta","precio":12000,"stock":8,"categoria_id":1}`. Consulta el producto por ID, actualízalo y consulta también `GET /categorias/{id}/productos`.
+3. Intenta borrar como cliente para obtener 403. Como admin, intenta borrar una categoría que tenga productos para obtener 400. Consulta un ID inexistente para obtener 404.
+4. Para la prueba de persistencia, muestra el producto en Swagger, detén Uvicorn con Ctrl+C, vuelve a iniciarlo y consulta el mismo ID. Después prueba el borrado como administrador.
+5. Para el taller, ejecuta `python taller/taller_sql.py`.
 
-## Permisos
-
-| Endpoint | Acceso |
-|---|---|
-| `GET /productos`, `GET /productos/{id}` | Público |
-| `GET /categorias`, `GET /categorias/{id}` | Público |
-| `POST` y `PUT` de productos y categorías | Usuario autenticado |
-| `DELETE` de productos y categorías | Solo rol admin |
-| `POST /auth/login` | Público (entrega el token) |
-| `POST /auth/registro` | Público (crea usuario con rol cliente) |
-| `GET /auth/yo` | Usuario autenticado |
-
-Sin token se responde 401; con token pero sin el rol necesario, 403.
-
-## Estructura
-
-```
-main.py
-seguridad.py
-requirements.txt
-routers/
-    auth.py
-    productos.py
-    categorias.py
-```
+Para la sustentación, explica cómo `WHERE categoria_id = ?` recibe el ID por separado, cómo la llave foránea conserva la relación y cuándo se confirma una escritura.
